@@ -79,7 +79,7 @@ public class AkeylessAccessor implements Serializable {
         ApiClient client = Configuration.getDefaultApiClient();
         client.setBasePath(url);
         client.setVerifyingSsl(!config.getSkipSslVerification());
-        client.setConnectTimeout(config.getTimeout());
+        client.setConnectTimeout(timeoutMillis(config.getTimeout()));
         V2Api api = new V2Api(client);
         accessor = new AkeylessAccessor(api, credential);
 
@@ -96,7 +96,7 @@ public class AkeylessAccessor implements Serializable {
                 token = api.auth(auth).getToken();
             }
         } catch (ApiException e) {
-            throw new AkeylessPluginException("Authentication failed: " + e.getResponseBody(), e);
+            throw new AkeylessPluginException("Authentication failed: " + apiErrorDetail(e), e);
         } catch (Exception e) {
             throw new AkeylessPluginException("Authentication failed.", e);
         }
@@ -144,6 +144,36 @@ public class AkeylessAccessor implements Serializable {
             }
             logger.printf("Retrieving secret: %s -- SUCCESS.%n", path);
         }
+    }
+
+    /**
+     * The "Timeout" setting is in seconds (default 60) while the SDK expects milliseconds. 0 means no timeout.
+     */
+    static int timeoutMillis(Integer timeoutSeconds) {
+        int seconds = timeoutSeconds == null ? 60 : Math.max(timeoutSeconds, 0);
+        return (int) Math.min(seconds * 1000L, Integer.MAX_VALUE);
+    }
+
+    /**
+     * Describes an {@link ApiException} for the build log. The response body is empty when the request never got a
+     * proper HTTP answer (connection refused, DNS or TLS failure, timeout), so fall back to the exception message,
+     * which then carries the underlying reason.
+     */
+    static String apiErrorDetail(ApiException e) {
+        String body = e.getResponseBody();
+        if (body != null && !body.isBlank()) {
+            return body;
+        }
+        if (e.getCode() == 0) {
+            // the SDK wraps the real failure (e.g. SocketTimeoutException) as the cause
+            Throwable cause = e.getCause() != null ? e.getCause() : e;
+            String message = cause.toString();
+            return (message == null || message.isBlank() ? "no response from Akeyless" : message)
+                    + ". Check that the Akeyless Gateway URL is correct and reachable from the Jenkins controller"
+                    + " (and the SSL setting, if it uses a self-signed certificate).";
+        }
+        // the SDK message for HTTP errors is a verbose multi-line dump, the status code is what matters here
+        return "HTTP " + e.getCode() + " with an empty response from Akeyless.";
     }
 
     /**
@@ -223,10 +253,15 @@ public class AkeylessAccessor implements Serializable {
         describeItem.setName(akeylessSecret.getPath());
         String type = null;
         try {
-            Item item = getApi().describeItem(describeItem);
-            type = item.getItemType();
+            // Lenient on purpose: the SDK's typed Item rejects fields it does not know yet.
+            LenientItems.ItemSummary item = LenientItems.describeItem(getApi(), describeItem);
+            type = item == null ? null : item.getItemType();
         } catch (ApiException e) {
-            throw new AkeylessPluginException("Failed to describe item: " + e.getResponseBody(), e);
+            throw new AkeylessPluginException("Failed to describe item: " + apiErrorDetail(e), e);
+        }
+        if (type == null) {
+            throw new AkeylessPluginException(
+                    "Could not determine the item type of " + akeylessSecret.getPath() + " in Akeyless.");
         }
         try {
             switch (type) {
@@ -274,7 +309,7 @@ public class AkeylessAccessor implements Serializable {
             }
 
         } catch (ApiException e) {
-            throw new AkeylessPluginException("Failed to retrieve secret: " + e.getResponseBody(), e);
+            throw new AkeylessPluginException("Failed to retrieve secret: " + apiErrorDetail(e), e);
         }
     }
 

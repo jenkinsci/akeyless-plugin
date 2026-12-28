@@ -126,6 +126,53 @@ class AkeylessAccessorFillObjectValuesTest {
     }
 
     @Test
+    void apiErrorDetailShowsUnderlyingNetworkReasonWhenBodyIsEmpty() {
+        io.akeyless.client.ApiException e =
+                new io.akeyless.client.ApiException(new java.net.ConnectException("Connection refused"));
+
+        String detail = AkeylessAccessor.apiErrorDetail(e);
+
+        assertThat(detail.contains("Connection refused"), is(true));
+        assertThat(detail.contains("Gateway URL"), is(true));
+        assertThat(detail.equals("null"), is(false));
+    }
+
+    @Test
+    void apiErrorDetailDoesNotDumpSdkBoilerplate() {
+        io.akeyless.client.ApiException e =
+                new io.akeyless.client.ApiException(new java.net.SocketTimeoutException("Connect timed out"));
+
+        String detail = AkeylessAccessor.apiErrorDetail(e);
+
+        assertThat(detail.startsWith("java.net.SocketTimeoutException: Connect timed out."), is(true));
+        assertThat(detail.contains("HTTP response"), is(false));
+    }
+
+    @Test
+    void timeoutSettingIsConvertedFromSecondsToMilliseconds() {
+        assertThat(AkeylessAccessor.timeoutMillis(60), is(60_000));
+        assertThat(AkeylessAccessor.timeoutMillis(null), is(60_000));
+        assertThat(AkeylessAccessor.timeoutMillis(0), is(0));
+        assertThat(AkeylessAccessor.timeoutMillis(-5), is(0));
+        assertThat(AkeylessAccessor.timeoutMillis(Integer.MAX_VALUE), is(Integer.MAX_VALUE));
+    }
+
+    @Test
+    void apiErrorDetailPrefersResponseBody() {
+        io.akeyless.client.ApiException e = new io.akeyless.client.ApiException(
+                401, "Unauthorized", java.util.Collections.emptyMap(), "{\"error\":\"invalid access id\"}");
+
+        assertThat(AkeylessAccessor.apiErrorDetail(e), is("{\"error\":\"invalid access id\"}"));
+    }
+
+    @Test
+    void apiErrorDetailShowsHttpCodeWhenBodyIsEmpty() {
+        io.akeyless.client.ApiException e = new io.akeyless.client.ApiException(502, "Bad Gateway");
+
+        assertThat(AkeylessAccessor.apiErrorDetail(e), is("HTTP 502 with an empty response from Akeyless."));
+    }
+
+    @Test
     void abortExceptionCarriesOnlyTheMessage() {
         AkeylessPluginException e = new AkeylessPluginException("not found", new RuntimeException("boom"));
         hudson.AbortException abort = e.toAbortException();
