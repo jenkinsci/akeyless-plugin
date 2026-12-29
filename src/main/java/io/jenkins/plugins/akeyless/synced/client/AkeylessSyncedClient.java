@@ -5,7 +5,6 @@ import io.akeyless.client.ApiClient;
 import io.akeyless.client.ApiException;
 import io.akeyless.client.api.V2Api;
 import io.akeyless.client.model.Auth;
-import io.akeyless.client.model.AuthOutput;
 import io.akeyless.client.model.DescribeItem;
 import io.akeyless.client.model.GetCertificateValue;
 import io.akeyless.client.model.GetCertificateValueOutput;
@@ -68,8 +67,8 @@ public class AkeylessSyncedClient {
                 authMethod.getClass().getSimpleName(), accessId
             });
             Auth auth = authMethod.buildAuth(accessId);
-            AuthOutput authOutput = api().auth(auth);
-            token = authOutput != null ? authOutput.getToken() : null;
+            // Lenient on purpose: the SDK's typed AuthOutput rejects fields it does not know yet.
+            token = LenientItems.authToken(api(), auth);
             if (token == null || token.isEmpty()) {
                 throw new ApiException("Auth response had no token");
             }

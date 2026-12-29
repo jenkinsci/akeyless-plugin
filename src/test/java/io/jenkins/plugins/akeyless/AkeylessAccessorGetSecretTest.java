@@ -4,8 +4,11 @@ import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import hudson.util.Secret;
 import io.akeyless.client.ApiClient;
 import io.akeyless.client.api.V2Api;
+import io.akeyless.client.model.Auth;
+import io.jenkins.plugins.akeyless.credentials.CredentialsPayload;
 import io.jenkins.plugins.akeyless.model.AkeylessPKIIssuer;
 import io.jenkins.plugins.akeyless.model.AkeylessSSHIssuer;
 import io.jenkins.plugins.akeyless.model.AkeylessSecret;
@@ -140,5 +143,56 @@ class AkeylessAccessorGetSecretTest {
         assertThat(e.getMessage().startsWith("Failed to describe item: "), is(true));
         assertThat(e.getMessage().contains("Unexpected response from Akeyless"), is(true));
         assertThat(e.getMessage().contains("JsonSyntaxException"), is(false));
+    }
+
+    private static CredentialsPayload payloadWithAuth() {
+        CredentialsPayload payload = new CredentialsPayload();
+        payload.setAuth(new Auth());
+        return payload;
+    }
+
+    @Test
+    void authenticateIgnoresUnknownFieldsInTheAuthResponse() {
+        server.json("/auth", "{\"token\":\"t-1\",\"creds\":{\"field_from_the_future\":1}," + UNKNOWN + "}");
+
+        String token = AkeylessAccessor.authenticate(accessor.getApi(), payloadWithAuth());
+
+        assertThat(token, is("t-1"));
+    }
+
+    @Test
+    void authenticateReusesAnExistingTokenWithoutCallingAuth() {
+        CredentialsPayload payload = payloadWithAuth();
+        payload.setToken(Secret.fromString("existing-token"));
+
+        String token = AkeylessAccessor.authenticate(accessor.getApi(), payload);
+
+        assertThat(token, is("existing-token"));
+        assertThat(server.callCount("/auth"), is(0L));
+    }
+
+    @Test
+    void authenticateReportsAResponseWithoutAToken() {
+        server.json("/auth", "{\"field_from_the_future\":1}");
+
+        AkeylessPluginException e = assertThrows(
+                AkeylessPluginException.class,
+                () -> AkeylessAccessor.authenticate(accessor.getApi(), payloadWithAuth()));
+
+        assertThat(e.getMessage().startsWith("Authentication failed: "), is(true));
+        assertThat(e.getMessage().contains("did not contain a token"), is(true));
+    }
+
+    @Test
+    void authenticateShowsTheNetworkReasonWhenTheGatewayIsUnreachable() {
+        server.close(); // nothing listens on the port anymore
+
+        AkeylessPluginException e = assertThrows(
+                AkeylessPluginException.class,
+                () -> AkeylessAccessor.authenticate(accessor.getApi(), payloadWithAuth()));
+
+        assertThat(e.getMessage().startsWith("Authentication failed: java.net."), is(true));
+        assertThat(e.getMessage().contains("Gateway URL"), is(true));
+        assertThat(e.getMessage().contains("null"), is(false));
     }
 }

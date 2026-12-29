@@ -5,6 +5,7 @@ import com.google.gson.reflect.TypeToken;
 import io.akeyless.client.ApiException;
 import io.akeyless.client.ApiResponse;
 import io.akeyless.client.api.V2Api;
+import io.akeyless.client.model.Auth;
 import io.akeyless.client.model.DescribeItem;
 import io.akeyless.client.model.GetCertificateValue;
 import io.akeyless.client.model.GetCertificateValueOutput;
@@ -137,6 +138,12 @@ public final class LenientItems {
             return new GetCertificateValueOutput();
         }
         return PLAIN_GSON.fromJson(PLAIN_GSON.toJsonTree(raw), GetCertificateValueOutput.class);
+    }
+
+    /** @return the token of the {@code auth} response (may be {@code null}); other response fields are ignored. */
+    public static String authToken(V2Api api, Auth auth) throws ApiException {
+        Map<String, Object> raw = execute(api, api.authCall(auth, null));
+        return raw == null ? null : asString(raw.get("token"));
     }
 
     /** @return the {@code data} field of the {@code get-ssh-certificate} response (may be {@code null}). */

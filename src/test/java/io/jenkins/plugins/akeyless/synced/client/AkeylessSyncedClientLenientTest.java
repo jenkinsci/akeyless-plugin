@@ -25,7 +25,10 @@ class AkeylessSyncedClientLenientTest {
 
     @BeforeEach
     void start() throws Exception {
-        server = new FakeAkeylessServer().json("/auth", "{\"token\":\"t-123\"}");
+        server = new FakeAkeylessServer()
+                .json(
+                        "/auth",
+                        "{\"token\":\"t-123\",\"creds\":{\"field_from_the_future\":1},\"tool_permissions_hash\":\"abc\"}");
         SyncedAuthMethod auth = new SyncedAuthMethod() {
             @Override
             public Auth buildAuth(String accessId) {

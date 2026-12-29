@@ -94,8 +94,15 @@ public class AkeylessAccessor implements Serializable {
         V2Api api = new V2Api(client);
         accessor = new AkeylessAccessor(api, credential);
 
-        CredentialsPayload payload = credential.getCredentialsPayload();
-        // authenticate
+        String token = authenticate(api, credential.getCredentialsPayload());
+        fillObjectValues(logger, envVars, accessor, token, akeylessSecrets, secrets);
+        fillObjectValues(logger, envVars, accessor, token, akeylessPKIIssuers, secrets);
+        fillObjectValues(logger, envVars, accessor, token, akeylessSSHIssuers, secrets);
+        return secrets;
+    }
+
+    /** @return the token from the payload when it already has one, otherwise a fresh one from the auth call. */
+    static String authenticate(V2Api api, CredentialsPayload payload) {
         String token = payload.getToken() == null ? null : payload.getToken().getPlainText();
         try {
             if (token == null || token.isEmpty()) {
@@ -104,17 +111,18 @@ public class AkeylessAccessor implements Serializable {
                     CloudIdProvider idProvider = CloudProviderFactory.getCloudIdProvider(auth.getAccessType());
                     auth.setCloudId(idProvider.getCloudId());
                 }
-                token = api.auth(auth).getToken();
+                // Lenient on purpose: the SDK's typed AuthOutput rejects fields it does not know yet.
+                token = LenientItems.authToken(api, auth);
+                if (token == null || token.isEmpty()) {
+                    throw new ApiException("The Akeyless auth response did not contain a token");
+                }
             }
+            return token;
         } catch (ApiException e) {
             throw new AkeylessPluginException("Authentication failed: " + apiErrorDetail(e), e);
         } catch (Exception e) {
             throw new AkeylessPluginException("Authentication failed.", e);
         }
-        fillObjectValues(logger, envVars, accessor, token, akeylessSecrets, secrets);
-        fillObjectValues(logger, envVars, accessor, token, akeylessPKIIssuers, secrets);
-        fillObjectValues(logger, envVars, accessor, token, akeylessSSHIssuers, secrets);
-        return secrets;
     }
 
     public static void fillObjectValues(
