@@ -12,7 +12,6 @@ import hudson.model.Run;
 import hudson.security.ACL;
 import io.akeyless.client.ApiClient;
 import io.akeyless.client.ApiException;
-import io.akeyless.client.Configuration;
 import io.akeyless.client.api.V2Api;
 import io.akeyless.client.model.*;
 import io.jenkins.plugins.akeyless.cloudid.CloudIdProvider;
@@ -40,6 +39,8 @@ public class AkeylessAccessor implements Serializable {
     private transient V2Api api;
     private final AkeylessCredential credential;
     public static final String DATA_KEY = "data";
+    static final int DEFAULT_TIMEOUT_SECONDS = 60;
+    static final int MAX_TIMEOUT_SECONDS = 300;
     private static final Gson gson = new Gson();
 
     public AkeylessAccessor(V2Api api, AkeylessCredential credential) {
@@ -76,10 +77,20 @@ public class AkeylessAccessor implements Serializable {
             throw new AkeylessPluginException("Failed to retrieve Akeyless credential");
         }
 
-        ApiClient client = Configuration.getDefaultApiClient();
+        // A client per build: the SDK's shared default client would let concurrent builds overwrite each other's
+        // URL, SSL and timeout settings.
+        ApiClient client = new ApiClient();
         client.setBasePath(url);
         client.setVerifyingSsl(!config.getSkipSslVerification());
-        client.setConnectTimeout(timeoutMillis(config.getTimeout()));
+        int timeoutMillis = timeoutMillis(config.getTimeout());
+        if (config.getTimeout() != null && config.getTimeout() > MAX_TIMEOUT_SECONDS) {
+            logger.printf(
+                    "Akeyless: the configured timeout of %d seconds is above the maximum, using %d seconds.%n",
+                    config.getTimeout(), MAX_TIMEOUT_SECONDS);
+        }
+        client.setConnectTimeout(timeoutMillis);
+        client.setReadTimeout(timeoutMillis);
+        client.setWriteTimeout(timeoutMillis);
         V2Api api = new V2Api(client);
         accessor = new AkeylessAccessor(api, credential);
 
@@ -147,11 +158,12 @@ public class AkeylessAccessor implements Serializable {
     }
 
     /**
-     * The "Timeout" setting is in seconds (default 60) while the SDK expects milliseconds. 0 means no timeout.
+     * The "Timeout" setting is in seconds (default 60, at most {@value #MAX_TIMEOUT_SECONDS}) while the SDK
+     * expects milliseconds. Empty or non-positive values fall back to the default.
      */
     static int timeoutMillis(Integer timeoutSeconds) {
-        int seconds = timeoutSeconds == null ? 60 : Math.max(timeoutSeconds, 0);
-        return (int) Math.min(seconds * 1000L, Integer.MAX_VALUE);
+        int seconds = timeoutSeconds == null || timeoutSeconds <= 0 ? DEFAULT_TIMEOUT_SECONDS : timeoutSeconds;
+        return Math.min(seconds, MAX_TIMEOUT_SECONDS) * 1000;
     }
 
     /**
@@ -166,8 +178,7 @@ public class AkeylessAccessor implements Serializable {
         }
         if (e.getCode() == 0) {
             // the SDK wraps the real failure (e.g. SocketTimeoutException) as the cause
-            Throwable cause = e.getCause() != null ? e.getCause() : e;
-            String message = cause.toString();
+            String message = e.getCause() != null ? e.getCause().toString() : e.getMessage();
             return (message == null || message.isBlank() ? "no response from Akeyless" : message)
                     + ". Check that the Akeyless Gateway URL is correct and reachable from the Jenkins controller"
                     + " (and the SSL setting, if it uses a self-signed certificate).";
@@ -290,19 +301,17 @@ public class AkeylessAccessor implements Serializable {
                     cbody.setToken(token);
                     cbody.json(true);
                     cbody.setName(akeylessSecret.getPath());
-                    GetCertificateValueOutput out = getApi().getCertificateValue(cbody);
+                    GetCertificateValueOutput out = LenientItems.getCertificateValue(getApi(), cbody);
                     return gson.fromJson(JSONObject.fromObject(out).toString(), LinkedTreeMap.class);
                 case "SSH_CERT_ISSUER":
                     GetSSHCertificate sshCertificate = getSSHCertificateBody(token, (AkeylessSSHIssuer) akeylessSecret);
-                    GetSSHCertificateOutput sshout = getApi().getSSHCertificate(sshCertificate);
                     Map<String, String> forJson = new LinkedTreeMap<>();
-                    forJson.put("data", sshout.getData());
+                    forJson.put("data", LenientItems.getSSHCertificateData(getApi(), sshCertificate));
                     return gson.fromJson(JSONObject.fromObject(forJson).toString(), LinkedTreeMap.class);
                 case "PKI_CERT_ISSUER":
                     GetPKICertificate pkiCertificate = getPKICertificateBody(token, (AkeylessPKIIssuer) akeylessSecret);
-                    GetPKICertificateOutput pki = getApi().getPKICertificate(pkiCertificate);
                     forJson = new LinkedTreeMap<>();
-                    forJson.put("data", pki.getData());
+                    forJson.put("data", LenientItems.getPKICertificateData(getApi(), pkiCertificate));
                     return gson.fromJson(JSONObject.fromObject(forJson).toString(), LinkedTreeMap.class);
                 default:
                     throw new AkeylessPluginException("Wrong or not supported item type: " + type);

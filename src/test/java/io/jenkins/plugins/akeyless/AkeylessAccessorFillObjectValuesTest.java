@@ -151,10 +151,16 @@ class AkeylessAccessorFillObjectValuesTest {
     @Test
     void timeoutSettingIsConvertedFromSecondsToMilliseconds() {
         assertThat(AkeylessAccessor.timeoutMillis(60), is(60_000));
+        assertThat(AkeylessAccessor.timeoutMillis(1), is(1_000));
+        assertThat(AkeylessAccessor.timeoutMillis(300), is(300_000));
+        // empty or non-positive values fall back to the 60 second default
         assertThat(AkeylessAccessor.timeoutMillis(null), is(60_000));
-        assertThat(AkeylessAccessor.timeoutMillis(0), is(0));
-        assertThat(AkeylessAccessor.timeoutMillis(-5), is(0));
-        assertThat(AkeylessAccessor.timeoutMillis(Integer.MAX_VALUE), is(Integer.MAX_VALUE));
+        assertThat(AkeylessAccessor.timeoutMillis(0), is(60_000));
+        assertThat(AkeylessAccessor.timeoutMillis(-5), is(60_000));
+        // values above the maximum, e.g. a "30000" saved when the field was effectively milliseconds, are capped
+        assertThat(AkeylessAccessor.timeoutMillis(301), is(300_000));
+        assertThat(AkeylessAccessor.timeoutMillis(30000), is(300_000));
+        assertThat(AkeylessAccessor.timeoutMillis(Integer.MAX_VALUE), is(300_000));
     }
 
     @Test

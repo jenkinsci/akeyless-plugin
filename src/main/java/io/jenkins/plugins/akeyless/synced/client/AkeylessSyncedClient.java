@@ -97,7 +97,7 @@ public class AkeylessSyncedClient {
      */
     @Nonnull
     public GetSecretValueResult getSecretValue(String name) throws ApiException {
-        LenientItems.ItemSummary item = describeItemStrict(name);
+        LenientItems.ItemSummary item = describeItem(name);
         String effectivePath = item.getItemName() != null && !item.getItemName().isBlank()
                 ? normalizeItemPath(item.getItemName())
                 : normalizeItemPath(name);
@@ -151,7 +151,7 @@ public class AkeylessSyncedClient {
     }
 
     @Nonnull
-    private LenientItems.ItemSummary describeItemStrict(String name) throws ApiException {
+    private LenientItems.ItemSummary describeItem(String name) throws ApiException {
         String n = normalizeItemPath(name);
         DescribeItem body = new DescribeItem();
         body.setToken(getToken());

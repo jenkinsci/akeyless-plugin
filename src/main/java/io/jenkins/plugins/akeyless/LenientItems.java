@@ -1,10 +1,15 @@
 package io.jenkins.plugins.akeyless;
 
+import com.google.gson.Gson;
 import com.google.gson.reflect.TypeToken;
 import io.akeyless.client.ApiException;
 import io.akeyless.client.ApiResponse;
 import io.akeyless.client.api.V2Api;
 import io.akeyless.client.model.DescribeItem;
+import io.akeyless.client.model.GetCertificateValue;
+import io.akeyless.client.model.GetCertificateValueOutput;
+import io.akeyless.client.model.GetPKICertificate;
+import io.akeyless.client.model.GetSSHCertificate;
 import io.akeyless.client.model.ListItems;
 import java.lang.reflect.Type;
 import java.util.ArrayList;
@@ -14,19 +19,22 @@ import java.util.Map;
 import okhttp3.Call;
 
 /**
- * {@code describe-item} and {@code list-items} calls that tolerate unknown response fields.
+ * Item and certificate calls that tolerate unknown response fields.
  *
  * <p>The generated {@code akeyless-java} models validate responses strictly: any field the SDK does not know
  * (for example a new field in {@code item_general_info}) makes deserialization fail with
  * {@code IllegalArgumentException: The field ... is not defined in the ItemGeneralInfo properties}. Every new
  * backend field would therefore break the plugin until the SDK is bumped and the plugin released.
  *
- * <p>The plugin only needs a handful of top level item attributes, so these calls read the response as a generic
- * JSON map and extract just those.
+ * <p>The plugin only needs a handful of attributes, so these calls read the response as a generic JSON map and
+ * extract just those.
  */
 public final class LenientItems {
 
     private static final Type MAP_TYPE = new TypeToken<Map<String, Object>>() {}.getType();
+
+    // Plain Gson (not the SDK's strictly validating one): ignores unknown properties.
+    private static final Gson PLAIN_GSON = new Gson();
 
     private LenientItems() {}
 
@@ -118,9 +126,39 @@ public final class LenientItems {
                 Boolean.TRUE.equals(raw.get("has_next")));
     }
 
+    /**
+     * Same as {@link V2Api#getCertificateValue}, but unknown response fields are ignored. The returned model has
+     * the same properties as before, so callers keep seeing the same keys.
+     */
+    public static GetCertificateValueOutput getCertificateValue(V2Api api, GetCertificateValue body)
+            throws ApiException {
+        Map<String, Object> raw = execute(api, api.getCertificateValueCall(body, null));
+        if (raw == null) {
+            return new GetCertificateValueOutput();
+        }
+        return PLAIN_GSON.fromJson(PLAIN_GSON.toJsonTree(raw), GetCertificateValueOutput.class);
+    }
+
+    /** @return the {@code data} field of the {@code get-ssh-certificate} response (may be {@code null}). */
+    public static String getSSHCertificateData(V2Api api, GetSSHCertificate body) throws ApiException {
+        Map<String, Object> raw = execute(api, api.getSSHCertificateCall(body, null));
+        return raw == null ? null : asString(raw.get("data"));
+    }
+
+    /** @return the {@code data} field of the {@code get-pki-certificate} response (may be {@code null}). */
+    public static String getPKICertificateData(V2Api api, GetPKICertificate body) throws ApiException {
+        Map<String, Object> raw = execute(api, api.getPKICertificateCall(body, null));
+        return raw == null ? null : asString(raw.get("data"));
+    }
+
     private static Map<String, Object> execute(V2Api api, Call call) throws ApiException {
-        ApiResponse<Map<String, Object>> response = api.getApiClient().execute(call, MAP_TYPE);
-        return response == null ? null : response.getData();
+        try {
+            ApiResponse<Map<String, Object>> response = api.getApiClient().execute(call, MAP_TYPE);
+            return response == null ? null : response.getData();
+        } catch (RuntimeException e) {
+            // e.g. a 200 that is not JSON (a proxy or login page): report it like any other API failure
+            throw new ApiException("Unexpected response from Akeyless, expected JSON: " + e.getMessage());
+        }
     }
 
     static ItemSummary toSummary(Map<String, Object> raw) {
