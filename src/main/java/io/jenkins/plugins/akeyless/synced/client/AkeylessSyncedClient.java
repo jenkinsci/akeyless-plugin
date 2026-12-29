@@ -5,16 +5,14 @@ import io.akeyless.client.ApiClient;
 import io.akeyless.client.ApiException;
 import io.akeyless.client.api.V2Api;
 import io.akeyless.client.model.Auth;
-import io.akeyless.client.model.AuthOutput;
 import io.akeyless.client.model.DescribeItem;
 import io.akeyless.client.model.GetCertificateValue;
 import io.akeyless.client.model.GetCertificateValueOutput;
 import io.akeyless.client.model.GetDynamicSecretValue;
 import io.akeyless.client.model.GetRotatedSecretValue;
 import io.akeyless.client.model.GetSecretValue;
-import io.akeyless.client.model.Item;
 import io.akeyless.client.model.ListItems;
-import io.akeyless.client.model.ListItemsInPathOutput;
+import io.jenkins.plugins.akeyless.LenientItems;
 import io.jenkins.plugins.akeyless.synced.auth.SyncedAuthMethod;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -69,8 +67,8 @@ public class AkeylessSyncedClient {
                 authMethod.getClass().getSimpleName(), accessId
             });
             Auth auth = authMethod.buildAuth(accessId);
-            AuthOutput authOutput = api().auth(auth);
-            token = authOutput != null ? authOutput.getToken() : null;
+            // Lenient on purpose: the SDK's typed AuthOutput rejects fields it does not know yet.
+            token = LenientItems.authToken(api(), auth);
             if (token == null || token.isEmpty()) {
                 throw new ApiException("Auth response had no token");
             }
@@ -98,7 +96,7 @@ public class AkeylessSyncedClient {
      */
     @Nonnull
     public GetSecretValueResult getSecretValue(String name) throws ApiException {
-        Item item = describeItemStrict(name);
+        LenientItems.ItemSummary item = describeItem(name);
         String effectivePath = item.getItemName() != null && !item.getItemName().isBlank()
                 ? normalizeItemPath(item.getItemName())
                 : normalizeItemPath(name);
@@ -129,23 +127,21 @@ public class AkeylessSyncedClient {
                 if (paginationToken != null && !paginationToken.isEmpty()) {
                     body.setPaginationToken(paginationToken);
                 }
-                ListItemsInPathOutput page = api().listItems(body);
+                LenientItems.ItemsPage page = LenientItems.listItems(api(), body);
                 if (page.getItems() != null) {
-                    for (Item it : page.getItems()) {
+                    for (LenientItems.ItemSummary it : page.getItems()) {
                         if (it.getItemName() != null && !it.getItemName().isBlank()) {
                             paths.add(normalizeItemPath(it.getItemName()));
                         }
                     }
                 }
-                if (page.getFolders() != null) {
-                    for (String sub : page.getFolders()) {
-                        if (sub != null && !sub.isBlank()) {
-                            folders.addLast(normalizeItemPath(sub));
-                        }
+                for (String sub : page.getFolders()) {
+                    if (sub != null && !sub.isBlank()) {
+                        folders.addLast(normalizeItemPath(sub));
                     }
                 }
                 paginationToken = page.getNextPage();
-                if (!Boolean.TRUE.equals(page.getHasNext()) || paginationToken == null || paginationToken.isEmpty()) {
+                if (!page.hasNext() || paginationToken == null || paginationToken.isEmpty()) {
                     break;
                 }
             }
@@ -154,13 +150,13 @@ public class AkeylessSyncedClient {
     }
 
     @Nonnull
-    private Item describeItemStrict(String name) throws ApiException {
+    private LenientItems.ItemSummary describeItem(String name) throws ApiException {
         String n = normalizeItemPath(name);
         DescribeItem body = new DescribeItem();
         body.setToken(getToken());
         body.setName(n);
         try {
-            Item item = api().describeItem(body);
+            LenientItems.ItemSummary item = LenientItems.describeItem(api(), body);
             if (item == null) {
                 throw new ApiException(404, "Item not found: " + n);
             }
@@ -182,7 +178,8 @@ public class AkeylessSyncedClient {
     }
 
     @Nonnull
-    private GetSecretValueResult fetchPayloadForItem(Item item, String effectivePathAkeyless) throws ApiException {
+    private GetSecretValueResult fetchPayloadForItem(LenientItems.ItemSummary item, String effectivePathAkeyless)
+            throws ApiException {
         String itemType = safeLower(item.getItemType());
         String itemSubType = safeLower(item.getItemSubType());
 
@@ -324,7 +321,7 @@ public class AkeylessSyncedClient {
             DescribeItem body = new DescribeItem();
             body.setToken(getToken());
             body.setName(name);
-            Item item = api().describeItem(body);
+            LenientItems.ItemSummary item = LenientItems.describeItem(api(), body);
             if (item == null || item.getItemTags() == null) {
                 return Collections.emptyMap();
             }
